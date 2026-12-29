@@ -20,15 +20,30 @@ jobs:
         env:
           ZOTERO_ID: ${{ secrets.ZOTERO_ID }}
           ZOTERO_KEY: ${{ secrets.ZOTERO_KEY }}
-          SENDER: ${{ secrets.SENDER }}
-          RECEIVER: ${{ secrets.RECEIVER }}
-          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_API_BASE: ${{ secrets.OPENAI_API_BASE }}
           CUSTOM_CONFIG: ${{ vars.CUSTOM_CONFIG }}
         run: |
-          export DEBUG=true
-          printf "%b\n" "$CUSTOM_CONFIG" > config/custom.yaml
-          echo "Use custom config: "
-          cat config/custom.yaml
-          uv run src/zotero_arxiv_daily/main.py
+          uv run python - <<'PY'
+          import json, os
+          from types import SimpleNamespace
+          from omegaconf import OmegaConf
+          from loguru import logger
+          from zotero_arxiv_daily.executor import Executor
+
+          logger.remove()
+          cfg = OmegaConf.merge(OmegaConf.load("config/base.yaml"), OmegaConf.create(os.environ["CUSTOM_CONFIG"]))
+          assert list(cfg.zotero.include_path) == ["开题", "开题/**"]
+          engine = Executor(cfg)
+          corpus = engine.filter_corpus(engine.fetch_zotero_corpus())
+          print("Corpus size", len(corpus), cfg.reranker.api.model)
+          assert len(corpus) == 43
+          import feedparser
+          from zotero_arxiv_daily.retriever.arxiv_retriever import _rss_entry_to_paper, paper_key
+          feed = feedparser.parse("https://rss.arxiv.org/atom/" + "+".join(cfg.source.arxiv.category))
+          abstracts = {paper_key(p.paper_id): p.summary for p in map(_rss_entry_to_paper, feed.entries)}
+          keys = "2612.41525 2612.41543 2612.41550 2612.41675 2612.41677 2612.41767 2612.41793 2612.41902 2612.41919 2612.41928 2612.41993 2612.42022 2612.42058 2612.42126 2612.42257 2612.42455 2612.42556 2612.42618 2612.42631 2612.42791 2612.42833 2612.42892 2612.42954 2612.43016 2612.43018 2612.43089 2612.43116 2612.43165 2612.43173 2612.43178 2612.43193 2612.43271 2612.43289 2612.43603 2612.43758 2612.44094 2612.44131 2612.44156 2612.44220 2612.44248 2612.44342 2612.44509 2612.44518 2612.44547 2612.44666 2612.44674 2612.44750 2612.44838 2612.44977 2612.44997 2612.45107 2612.45194 2612.45206 2612.45236 2612.40385 2612.41504 2612.41990 2612.42339 2612.43654 2612.44078 2612.44619 2612.44827 2612.44962 2612.45130".split()
+          papers = [SimpleNamespace(key=k, abstract=abstracts[k]) for k in keys]
+          for p in engine.reranker.rerank(papers, corpus):
+              print("RANK", p.key, float(p.score))
+          PY
