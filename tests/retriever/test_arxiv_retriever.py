@@ -273,10 +273,27 @@ def test_arxiv_retriever_handles_feed_without_title(config, monkeypatch):
         def __init__(self, **kwargs):
             pass
 
+        def results(self, search):
+            assert "submittedDate:[" in search.query
+            return iter([])
+
     monkeypatch.setattr(arxiv_retriever.feedparser, "parse", lambda _: feed)
     monkeypatch.setattr(arxiv_retriever.arxiv, "Client", FakeClient)
 
     assert ArxivRetriever(config)._retrieve_raw_papers() == []
+
+
+def test_empty_rss_filters_versions_and_sent_ids(config, monkeypatch):
+    papers = [
+        SimpleNamespace(entry_id="https://arxiv.org/abs/" + key, title=title, summary="")
+        for key, title in [("2612.00001v2", "GZSL"), ("2612.00001v1", "GZSL"),
+                           ("2612.00002v1", "GZSL"), ("2612.00003v1", "other")]
+    ]
+    monkeypatch.setattr(arxiv_retriever, "sent_ids", lambda: {"2612.00002"})
+    monkeypatch.setattr(arxiv_retriever.arxiv.Client, "results", lambda self, search: iter(papers))
+    retriever = ArxivRetriever(config)
+    retriever.config.source.arxiv.include_cross_list = True
+    assert retriever._recent_papers(["gzsl"], []) == papers[:1]
 
 
 def test_run_with_hard_timeout_returns_value():

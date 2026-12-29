@@ -1,5 +1,7 @@
 from .base import BaseRetriever, register_retriever
 import arxiv
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from arxiv import Result as ArxivResult
 from ..protocol import Paper
 from ..utils import extract_markdown_from_pdf, extract_tex_code_from_tar
@@ -121,6 +123,17 @@ def _get_http_status(exc: Exception) -> int | None:
     return None
 
 
+def paper_key(identifier: str) -> str:
+    return re.sub(r"v\d+$", "", identifier.split("/abs/")[-1])
+
+
+def sent_ids() -> set[str]:
+    filename = os.getenv("ARXIV_SENT_FILE")
+    if filename and Path(filename).is_file():
+        return set(Path(filename).read_text().splitlines())
+    return set()
+
+
 def _extract_arxiv_id(entry: Any) -> str:
     return str(entry.id).removeprefix("oai:arXiv.org:")
 
@@ -230,6 +243,29 @@ class ArxivRetriever(BaseRetriever):
             return None
         return int(max_paper_num) * ARXIV_DEFAULT_FETCH_MULTIPLIER
 
+    def _recent_papers(self, include, exclude) -> list[ArxivResult]:
+        settings = self.config.source.arxiv
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=3)
+        categories = " OR ".join(f"cat:{category}" for category in settings.category)
+        query = f"({categories}) AND submittedDate:[{start:%Y%m%d%H%M} TO {end:%Y%m%d%H%M}]"
+        logger.info("Empty RSS, querying arXiv API: {}", query)
+        search = arxiv.Search(query=query, sort_by=arxiv.SortCriterion.SubmittedDate)
+        client = arxiv.Client(page_size=500, delay_seconds=ARXIV_REQUEST_INTERVAL_SECONDS, num_retries=3)
+        unique = {}
+        count = 0
+        for paper in client.results(search):
+            count += 1
+            if not settings.get("include_cross_list", False) and paper.primary_category not in settings.category:
+                continue
+            unique.setdefault(paper_key(paper.entry_id), paper)
+        matches = [paper for paper in unique.values() if _entry_matches_keywords(paper, include, exclude)]
+        sent = sent_ids()
+        fresh = [paper for paper in matches if paper_key(paper.entry_id) not in sent]
+        logger.info("arXiv API: {} raw, {} unique eligible, {} keyword matches, {} unsent",
+                    count, len(unique), len(matches), len(fresh))
+        return fresh[:10 if self.config.executor.debug else self._get_max_feed_papers()]
+
     def _retrieve_raw_papers(self) -> list[ArxivResult | _RssArxivPaper]:
         client = arxiv.Client(num_retries=0, delay_seconds=ARXIV_REQUEST_INTERVAL_SECONDS)
         query = '+'.join(self.config.source.arxiv.category)
@@ -247,6 +283,11 @@ class ArxivRetriever(BaseRetriever):
             for entry in getattr(feed, "entries", []) or []
             if entry.get("arxiv_announce_type", "new") in allowed_announce_types
         ]
+        logger.info("RSS HTTP {}, parse error={}, raw={}, eligible={}, title={}",
+                    getattr(feed, "status", None), getattr(feed, "bozo_exception", None),
+                    len(feed.entries), len(feed_entries), _get_feed_title(feed))
+        if not feed_entries:
+            return self._recent_papers(include_keywords, exclude_keywords)
         if include_keywords or exclude_keywords:
             before_keyword_filter = len(feed_entries)
             feed_entries = [
@@ -256,6 +297,15 @@ class ArxivRetriever(BaseRetriever):
             logger.info(
                 f"Filtered arXiv RSS entries by keywords from {before_keyword_filter} to {len(feed_entries)}"
             )
+        seen = sent_ids()
+        fresh = []
+        for entry in feed_entries:
+            key = paper_key(_extract_arxiv_id(entry))
+            if key not in seen:
+                fresh.append(entry)
+                seen.add(key)
+        logger.info("arXiv RSS: {} unique unsent matches", len(fresh))
+        feed_entries = fresh
         max_feed_papers = self._get_max_feed_papers()
         if max_feed_papers is not None and len(feed_entries) > max_feed_papers:
             logger.info(

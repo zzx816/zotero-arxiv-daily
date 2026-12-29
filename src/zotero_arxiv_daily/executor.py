@@ -1,4 +1,7 @@
 from loguru import logger
+import os
+from pathlib import Path
+from .retriever.arxiv_retriever import paper_key, sent_ids
 from pyzotero import zotero
 from omegaconf import DictConfig, ListConfig
 from .utils import glob_match
@@ -122,3 +125,8 @@ class Executor:
         email_content = render_email(reranked_papers)
         send_email(self.config, email_content)
         logger.info("Email sent successfully")
+        filename = os.getenv("ARXIV_SENT_FILE")
+        if filename:
+            ids = sent_ids()
+            ids.update(paper_key(p.url) for p in reranked_papers if p.source == "arxiv")
+            Path(filename).write_text("\n".join(sorted(ids)))
