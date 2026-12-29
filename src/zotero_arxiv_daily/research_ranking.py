@@ -23,6 +23,10 @@ DIRECT = (
 
 def research_rank(papers, keywords):
     """Normalize weighted cosine within the batch and use the strongest keyword tier."""
+    if not papers or not keywords:
+        return papers
+    if isinstance(keywords, str):
+        keywords = [keywords]
     scores = [float(p.score) for p in papers]
     low, high = min(scores), max(scores)
     terms = [word.lower() for word in keywords]

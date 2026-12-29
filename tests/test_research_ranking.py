@@ -6,7 +6,7 @@ from zotero_arxiv_daily.research_ranking import research_rank
 
 
 def test_weighted_ranking():
-    papers = [SimpleNamespace(title=t, abstract="", score=s) for t, s in [
+    papers = [SimpleNamespace(title=t, abstract="", score=s, url="test") for t, s in [
         ("zero-shot", 5), ("GZSL underwater acoustic", 4.9), ("feature generation", 4)
     ]]
     ranked = research_rank(papers, ["zero-shot", "GZSL", "feature generation"])
