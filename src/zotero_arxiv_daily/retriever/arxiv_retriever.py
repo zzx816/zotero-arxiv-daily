@@ -283,9 +283,10 @@ class ArxivRetriever(BaseRetriever):
             for entry in getattr(feed, "entries", []) or []
             if entry.get("arxiv_announce_type", "new") in allowed_announce_types
         ]
-        logger.info("RSS HTTP {}, parse error={}, raw={}, eligible={}, title={}",
-                    getattr(feed, "status", None), getattr(feed, "bozo_exception", None),
-                    len(feed.entries), len(feed_entries), _get_feed_title(feed))
+        logger.info(
+            f"RSS HTTP {getattr(feed, 'status', None)}, parse error={getattr(feed, 'bozo_exception', None)}, "
+            f"raw={len(feed.entries)}, eligible={len(feed_entries)}, title={_get_feed_title(feed)}"
+        )
         if not feed_entries:
             return self._recent_papers(include_keywords, exclude_keywords)
         if include_keywords or exclude_keywords:
@@ -304,7 +305,7 @@ class ArxivRetriever(BaseRetriever):
             if key not in seen:
                 fresh.append(entry)
                 seen.add(key)
-        logger.info("arXiv RSS: {} unique unsent matches", len(fresh))
+        logger.info(f"arXiv RSS: {len(fresh)} unique unsent matches")
         feed_entries = fresh
         max_feed_papers = self._get_max_feed_papers()
         if max_feed_papers is not None and len(feed_entries) > max_feed_papers:
