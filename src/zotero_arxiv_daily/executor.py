@@ -11,6 +11,7 @@ import random
 from datetime import datetime
 from .reranker import get_reranker_cls
 from .construct_email import render_email
+from .research_ranking import research_rank
 from .utils import send_email
 from openai import OpenAI
 from tqdm import tqdm
@@ -113,6 +114,8 @@ class Executor:
         if len(all_papers) > 0:
             logger.info("Reranking papers...")
             reranked_papers = self.reranker.rerank(all_papers, corpus)
+            if self.config.executor.get("research_ranking", False):
+                reranked_papers = research_rank(reranked_papers, self.config.source.arxiv.include_keywords)
             reranked_papers = reranked_papers[:self.config.executor.max_paper_num]
             logger.info("Generating TLDR and affiliations...")
             for p in tqdm(reranked_papers):
